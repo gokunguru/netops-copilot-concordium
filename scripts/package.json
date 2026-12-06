@@ -1,0 +1,9 @@
+{
+  "name": "netops-concordium-submit",
+  "private": true,
+  "type": "module",
+  "description": "Signs and submits the sign-ready payloads of the Agent Registry with the operator's exported Concordium key",
+  "dependencies": {
+    "@concordium/web-sdk": "^12.1.0"
+  }
+}

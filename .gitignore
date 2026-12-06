@@ -1,0 +1,18 @@
+__pycache__/
+*.egg-info/
+.venv/
+.pytest_cache/
+.coverage
+coverage.xml
+.netops/
+# sign-ready payloads: not secret, not code
+*.payload.json
+cis8.json
+# never commit an agent key
+*.key
+.env
+# node
+node_modules/
+scripts/package-lock.json
+# wallet key exports
+*.export
