@@ -21,8 +21,8 @@ change goes into an HMAC-keyed, hash-chained journal. This repository makes that
 |---|---|
 | Agent key + CIS-8 proof + registry client | done |
 | CIS-8 binding of the agent key on testnet ([tx](https://testnet.ccdscan.io/?dcount=1&dentity=transaction&dhash=a59ffd98386582fba0811700c4784c857ac7d6a42adfb93acd53fd7442e533b6)) | done |
-| CIS-8004 registration with Agent Card and badge | in progress |
-| Client-side check over MCP (badge + signed challenge) | to do |
+| CIS-8004 registration (token 1921), Agent Card and badge, [verdict: valid](https://agent-registry-mcp.concordium.com/v1/check-badge/JyP9WKd3svhjFakV8S1pG) | done |
+| Client-side check over MCP (badge + key binding + signed challenge) | done |
 | Journal head anchored on testnet | to do |
 | Key rotation (`key rotate`: revoke the old CIS-8 binding with `build_cis8_revoke`, bind a new key, update the Agent Card) | planned |
 
@@ -68,6 +68,26 @@ netops-concordium pin --account <account> --token-id <id> --out pin.json
 node scripts/submit.mjs pin.json
 netops-concordium badge <account>                            # the Verified by Concordium verdict
 ```
+
+## The client checks before granting access
+
+The agent answers challenges with its key; a client checks it before letting it near its network:
+
+```bash
+netops-concordium serve                                     # agent side, http://127.0.0.1:8731
+netops-concordium verify JyP9WKd3svhjFakV8S1pG --agent http://127.0.0.1:8731   # client side
+```
+
+`verify` grants access (exit 0) only when all four checks pass, each against the chain or the
+agent itself, never against what the agent says about itself:
+
+1. **badge**: registered (CIS-8004), Active, and the card served is the one whose hash is pinned;
+2. **agent record**: the key named in the agent's on-chain external reference;
+3. **key binding (CIS-8)**: that key is still bound to the owner's verified account, not revoked;
+4. **challenge**: a fresh nonce, bound to the badge, signed by that key.
+
+Anything else is refused (exit 4) with the failing check named. The agent's endpoint signs only
+well-formed challenges, prefixed, so it cannot be used to sign a CIS-8 proof or anything else.
 
 ## License
 

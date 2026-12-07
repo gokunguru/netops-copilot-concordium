@@ -11,6 +11,9 @@
   agent                    the registry record of this agent (found by its CIS-8 bound key)
   pin --account ACCOUNT --token-id N
                            check the new card is pushed, then print the sign-ready setAgentURI
+  serve [--port 8731]      agent side: answer clients' challenges with the agent key
+  verify BADGE --agent URL client side: check badge, key binding and a live challenge, then
+                           grant or refuse access (exit 0 granted, 4 refused)
   badge ID                 check a Verified by Concordium badge (token address or account)
   info                     registry contracts on the selected network
 """
@@ -133,6 +136,13 @@ def main(argv: list[str] | None = None) -> int:
     n.add_argument("--token-id", type=int, required=True)
     n.add_argument("--card", type=Path, default=DEFAULT_CARD)
     n.add_argument("--out", type=Path)
+    s_ = sub.add_parser("serve")
+    s_.add_argument("--host", default="127.0.0.1")
+    s_.add_argument("--port", type=int, default=8731)
+    v = sub.add_parser("verify")
+    v.add_argument("badge", help="the agent's badge (CIS-2 token address)")
+    v.add_argument("--agent", required=True, help="where the agent answers, e.g. http://127.0.0.1:8731")
+    v.add_argument("--json", action="store_true")
     g = sub.add_parser("badge")
     g.add_argument("id", help="badge token address or Concordium account")
     sub.add_parser("info")
@@ -147,7 +157,16 @@ def main(argv: list[str] | None = None) -> int:
                 key = AgentKey.load()
             _print(describe(key))
             return 0
+        if args.cmd == "serve":
+            from netops_concordium.serve import serve
+            serve(AgentKey.load(), args.host, args.port)
+            return 0
         registry = Registry(args.network)
+        if args.cmd == "verify":
+            from netops_concordium.verify import ask_agent, render, to_json, verify_agent
+            verdict = verify_agent(registry, args.badge, lambda c: ask_agent(args.agent, c))
+            print(to_json(verdict) if args.json else render(verdict))
+            return 0 if verdict.granted else 4
         if args.cmd == "bind":
             payload = bind(AgentKey.load(), args.account, registry)
             text = json.dumps(payload, indent=2)

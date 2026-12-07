@@ -10,8 +10,8 @@
 import { readFileSync } from 'node:fs';
 import {
   AccountAddress, AccountTransactionType, CcdAmount, ContractAddress, Energy, Parameter,
-  ReceiveName, SequenceNumber, TransactionExpiry, buildAccountSigner, parseSimpleWallet,
-  parseWallet, signTransaction,
+  ReceiveName, SequenceNumber, TransactionExpiry, TransactionHash, buildAccountSigner,
+  getAccountTransactionHash, parseSimpleWallet, parseWallet, signTransaction,
 } from '@concordium/web-sdk';
 import { ConcordiumGRPCNodeClient, credentials } from '@concordium/web-sdk/nodejs';
 
@@ -59,6 +59,51 @@ export function buildTransaction(p, nonce, expiryMinutes = 10) {
   };
 }
 
+// Connection drops (school or café networks) are retried; anything else fails at once.
+export const TRANSIENT =
+  /No connection established|UNAVAILABLE|DEADLINE_EXCEEDED|ETIMEDOUT|ECONNRESET|ECONNREFUSED|EAI_AGAIN|TLS|socket/i;
+
+export async function withRetry(what, fn, { attempts = 4, delayMs = 2000, log = console.error } = {}) {
+  for (let i = 1; ; i += 1) {
+    try {
+      return await fn();
+    } catch (e) {
+      if (i >= attempts || !TRANSIENT.test(e?.message ?? String(e))) throw e;
+      log(`${what}: network error (${e.message}), retry ${i}/${attempts - 1}`);
+      await new Promise((r) => setTimeout(r, delayMs * i));
+    }
+  }
+}
+
+// Signs once and sends the same signed transaction on every retry: if a send went through but
+// its answer was lost, the node already knows the hash, and nothing is sent twice.
+export async function submit(client, payload, signer, opts = {}) {
+  const sender = AccountAddress.fromBase58(payload.sender);
+  const { nonce } = await withRetry('nonce', () => client.getNextAccountNonce(sender), opts);
+  const tx = buildTransaction(payload, nonce.value);
+  const signature = await signTransaction(tx, signer);
+  const hash = TransactionHash.fromHexString(getAccountTransactionHash(tx, signature));
+  const known = async () => {
+    try {
+      await client.getBlockItemStatus(hash);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  await withRetry('send', async () => {
+    try {
+      await client.sendAccountTransaction(tx, signature);
+    } catch (e) {
+      if (await known()) return; // the earlier attempt reached the node
+      throw e;
+    }
+  }, opts);
+  const outcome = await withRetry(
+    'finalization', () => client.waitForTransactionFinalization(hash, 120000), opts);
+  return { hash: hash.toString(), outcome };
+}
+
 async function main(argv) {
   const [file, ...flags] = argv;
   if (!file) fail('usage: node scripts/submit.mjs <payload.json> [--dry-run]');
@@ -95,14 +140,10 @@ async function main(argv) {
   const [host, port] = (process.env.CONCORDIUM_NODE ?? 'grpc.testnet.concordium.com:20000')
     .split(':');
   const client = new ConcordiumGRPCNodeClient(host, Number(port), credentials.createSsl());
-  const { nonce } = await client.getNextAccountNonce(AccountAddress.fromBase58(payload.sender));
-  const tx = buildTransaction(payload, nonce.value);
-  const hash = await client.sendAccountTransaction(tx, await signTransaction(tx, signer));
-  const hex = hash.toString();
+  const { hash: hex, outcome } = await submit(client, payload, signer);
   const explorer = EXPLORERS[payload.network];
   console.log(`Sent: ${hex}`);
   if (explorer) console.log(`${explorer}/?dcount=1&dentity=transaction&dhash=${hex}`);
-  const outcome = await client.waitForTransactionFinalization(hash, 120000);
   const summary = outcome.summary;
   if (summary.transactionType === 'failed' || summary.type === 'failed' ||
       summary.rejectReason) {
