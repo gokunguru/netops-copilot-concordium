@@ -10,6 +10,8 @@ coverage.xml
 cis8.json
 register.json
 pin.json
+anchor.json
+read.json
 # never commit an agent key
 *.key
 .env

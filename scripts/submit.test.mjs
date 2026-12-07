@@ -74,3 +74,15 @@ test('other errors are not retried, and retries are bounded', async () => {
   await assert.rejects(withRetry('x', async () => { calls += 1; drop(); }, quiet));
   assert.equal(calls, 4);
 });
+
+test('register_data payloads build a RegisterData transaction', async () => {
+  const p = loadPayload(JSON.stringify({ network: 'testnet', kind: 'register_data',
+                                         sender: SENDER, data_hex: '7b7d' }));
+  const node = fakeNode();
+  await submit(node, p, signer(), quiet);
+  assert.equal(node.sent.length, 1);
+  assert.throws(() => loadPayload(JSON.stringify({ network: 'testnet', kind: 'register_data',
+                                                   sender: SENDER, data_hex: 'ab'.repeat(257) })), /256/);
+  assert.throws(() => loadPayload(JSON.stringify({ network: 'testnet', kind: 'register_data',
+                                                   sender: SENDER, data_hex: 'xyz' })), /hex/);
+});

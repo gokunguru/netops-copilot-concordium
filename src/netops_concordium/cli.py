@@ -14,6 +14,10 @@
   serve [--port 8731]      agent side: answer clients' challenges with the agent key
   verify BADGE --agent URL client side: check badge, key binding and a live challenge, then
                            grant or refuse access (exit 0 granted, 4 refused)
+  anchor --account ACCOUNT --badge BADGE
+                           print the sign-ready RegisterData that writes the journal head on chain
+  audit FILE|-             check the journal today against an anchor read from chain
+                           (node scripts/read-anchor.mjs TX | netops-concordium audit -)
   badge ID                 check a Verified by Concordium badge (token address or account)
   info                     registry contracts on the selected network
 """
@@ -25,7 +29,9 @@ import sys
 from pathlib import Path
 
 from netops_copilot import changes
+from netops_copilot.changes import ChangeError
 
+from netops_concordium.anchor import AnchorError
 from netops_concordium.identity import (
     KEY_TYPE,
     NAMESPACE,
@@ -143,6 +149,13 @@ def main(argv: list[str] | None = None) -> int:
     v.add_argument("badge", help="the agent's badge (CIS-2 token address)")
     v.add_argument("--agent", required=True, help="where the agent answers, e.g. http://127.0.0.1:8731")
     v.add_argument("--json", action="store_true")
+    a = sub.add_parser("anchor")
+    a.add_argument("--account", required=True)
+    a.add_argument("--badge", required=True)
+    a.add_argument("--out", type=Path)
+    u = sub.add_parser("audit")
+    u.add_argument("anchor", help="JSON from scripts/read-anchor.mjs, or - for stdin")
+    u.add_argument("--badge", help="also check the anchor was written by this agent's owner")
     g = sub.add_parser("badge")
     g.add_argument("id", help="badge token address or Concordium account")
     sub.add_parser("info")
@@ -161,7 +174,27 @@ def main(argv: list[str] | None = None) -> int:
             from netops_concordium.serve import serve
             serve(AgentKey.load(), args.host, args.port)
             return 0
+        if args.cmd == "anchor":
+            from netops_concordium.anchor import payload
+            network = args.network or Registry().network
+            p = payload(changes.Store(), args.badge, args.account, network)
+            print(f"Journal entry {p['commitment']['seq']}, head {p['commitment']['head'][:16]}…")
+            _write(p, args.out, "RegisterData", Registry(network))
+            return 0
         registry = Registry(args.network)
+        if args.cmd == "audit":
+            from netops_concordium.anchor import audit
+            text = sys.stdin.read() if args.anchor == "-" else Path(args.anchor).read_text()
+            read = json.loads(text)
+            owner = None
+            if args.badge:
+                owner = (registry.call("agent_by_token_address", token_address=args.badge)
+                         or {}).get("owner_account")
+            result = audit(changes.Store(), read["data_hex"], read.get("sender"), owner)
+            if read.get("time"):
+                result["anchored_at"] = read["time"]
+            _print(result)
+            return 0 if result["ok"] else 5
         if args.cmd == "verify":
             from netops_concordium.verify import ask_agent, render, to_json, verify_agent
             verdict = verify_agent(registry, args.badge, lambda c: ask_agent(args.agent, c))
@@ -217,7 +250,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         _print(registry.contract_info())
         return 0
-    except (IdentityError, RegistryError) as exc:
+    except (IdentityError, RegistryError, AnchorError, ChangeError) as exc:
         print(f"Refused: {exc}", file=sys.stderr)
         return 2
 

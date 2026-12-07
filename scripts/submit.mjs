@@ -9,7 +9,7 @@
 // CONCORDIUM_NODE: host:port of a gRPC node, default grpc.testnet.concordium.com:20000 (TLS).
 import { readFileSync } from 'node:fs';
 import {
-  AccountAddress, AccountTransactionType, CcdAmount, ContractAddress, Energy, Parameter,
+  AccountAddress, AccountTransactionType, CcdAmount, ContractAddress, DataBlob, Energy, Parameter,
   ReceiveName, SequenceNumber, TransactionExpiry, TransactionHash, buildAccountSigner,
   getAccountTransactionHash, parseSimpleWallet, parseWallet, signTransaction,
 } from '@concordium/web-sdk';
@@ -22,12 +22,21 @@ function fail(message) {
   process.exit(2);
 }
 
+// Two kinds: a contract update built by the Agent Registry MCP tools, or `register_data`
+// (netops-concordium anchor) that writes a journal commitment on chain.
 export function loadPayload(text) {
   const p = JSON.parse(text);
-  for (const field of ['network', 'contract_address', 'receive_name', 'parameter_hex', 'sender']) {
+  const fields = p.kind === 'register_data'
+    ? ['network', 'data_hex', 'sender']
+    : ['network', 'contract_address', 'receive_name', 'parameter_hex', 'sender'];
+  for (const field of fields) {
     if (p[field] === undefined) throw new Error(`the payload has no ${field}`);
   }
-  if (!/^[0-9a-f]*$/i.test(p.parameter_hex)) throw new Error('parameter_hex is not hex');
+  const hex = p.kind === 'register_data' ? p.data_hex : p.parameter_hex;
+  if (!/^[0-9a-f]*$/i.test(hex) || hex.length % 2) throw new Error('the payload data is not hex');
+  if (p.kind === 'register_data' && (hex.length === 0 || hex.length > 512)) {
+    throw new Error('RegisterData takes 1 to 256 bytes');
+  }
   return p;
 }
 
@@ -42,13 +51,19 @@ export function loadWallet(text) {
 }
 
 export function buildTransaction(p, nonce, expiryMinutes = 10) {
+  const header = {
+    sender: AccountAddress.fromBase58(p.sender),
+    nonce: SequenceNumber.create(nonce),
+    expiry: TransactionExpiry.futureMinutes(expiryMinutes),
+  };
+  if (p.kind === 'register_data') {
+    const bytes = Buffer.from(p.data_hex, 'hex');
+    return { type: AccountTransactionType.RegisterData, header,
+             payload: { data: new DataBlob(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length)) } };
+  }
   return {
     type: AccountTransactionType.Update,
-    header: {
-      sender: AccountAddress.fromBase58(p.sender),
-      nonce: SequenceNumber.create(nonce),
-      expiry: TransactionExpiry.futureMinutes(expiryMinutes),
-    },
+    header,
     payload: {
       amount: CcdAmount.zero(),
       address: ContractAddress.create(p.contract_address.index, p.contract_address.subindex),
@@ -128,9 +143,11 @@ async function main(argv) {
     fail(`the payload is for ${payload.sender}, the key file is for ${owner}`);
   }
   const signer = buildAccountSigner(wallet);
-  console.log(`${payload.receive_name} on ${payload.network}, contract ` +
-              `<${payload.contract_address.index},${payload.contract_address.subindex}>, ` +
-              `from ${payload.sender}`);
+  console.log(payload.kind === 'register_data'
+    ? `RegisterData (${payload.data_hex.length / 2} bytes) on ${payload.network}, from ${payload.sender}`
+    : `${payload.receive_name} on ${payload.network}, contract ` +
+      `<${payload.contract_address.index},${payload.contract_address.subindex}>, ` +
+      `from ${payload.sender}`);
 
   if (dryRun) {
     const signature = await signTransaction(buildTransaction(payload, 1), signer);

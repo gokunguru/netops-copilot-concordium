@@ -13,7 +13,7 @@ change goes into an HMAC-keyed, hash-chained journal. This repository makes that
 2. **The client checks before granting access.** The client's agent reads the badge over the
    hosted Agent Registry MCP server and sends a challenge that only the bound key can answer.
 3. **Every approved change leaves a record.** The head of the change journal is anchored on
-   Concordium testnet, for EU AI Act Article 12 record keeping. *(in progress)*
+   Concordium testnet, for EU AI Act Article 12 record keeping, by the owner's verified account.
 
 ## Status
 
@@ -23,7 +23,7 @@ change goes into an HMAC-keyed, hash-chained journal. This repository makes that
 | CIS-8 binding of the agent key on testnet ([tx](https://testnet.ccdscan.io/?dcount=1&dentity=transaction&dhash=a59ffd98386582fba0811700c4784c857ac7d6a42adfb93acd53fd7442e533b6)) | done |
 | CIS-8004 registration (token 1921), Agent Card and badge, [verdict: valid](https://agent-registry-mcp.concordium.com/v1/check-badge/JyP9WKd3svhjFakV8S1pG) | done |
 | Client-side check over MCP (badge + key binding + signed challenge) | done |
-| Journal head anchored on testnet | to do |
+| Journal head anchored on testnet, audit against the chain | done |
 | Key rotation (`key rotate`: revoke the old CIS-8 binding with `build_cis8_revoke`, bind a new key, update the Agent Card) | planned |
 
 ## Quick start
@@ -88,6 +88,28 @@ agent itself, never against what the agent says about itself:
 
 Anything else is refused (exit 4) with the failing check named. The agent's endpoint signs only
 well-formed challenges, prefixed, so it cannot be used to sign a CIS-8 proof or anything else.
+
+## Every approved change leaves a record the operator cannot rewrite
+
+NetOps Copilot's keyed journal already refuses an edited, truncated or forged history, but only
+against an anchor the operator keeps: whoever holds the journal key can start the past over.
+Anchoring the head on chain after each approved change takes that power away from the operator
+too, which is the point when the operator is the one answering to the client.
+
+```bash
+export NETOPS_JOURNAL_KEY_FILE=~/.netops-secrets/journal.key NETOPS_JOURNAL_ANCHOR_DIR=~/.netops-secrets/anchors
+netops-copilot "Create VLAN 30 named users on site-a and site-b" --mock --yes   # an approved change
+netops-concordium anchor --account <owner account> --badge <badge> --out anchor.json
+node scripts/submit.mjs anchor.json                    # RegisterData from the owner's verified account
+node scripts/read-anchor.mjs <tx hash> | netops-concordium audit - --badge <badge>
+```
+
+What goes on chain is a commitment of at most 256 bytes, not the journal: the badge, the store,
+the entry number and its head. No configuration, no device name. `audit` passes while the
+journal only grows; it fails, naming why, if the anchored entry was rewritten, the journal was
+truncated or no longer verifies, the commitment is for another journal, or it was not written
+by the agent's owner. A test shows the case only the chain catches: the key holder starts the
+journal over with a different past that verifies locally.
 
 ## License
 
