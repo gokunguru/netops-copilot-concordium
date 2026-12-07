@@ -33,7 +33,10 @@ def test_nothing_to_anchor_on_an_empty_journal(tmp_path):
 
 
 @pytest.mark.parametrize("keyed", [True, False])
-def test_commitment_fits_register_data_and_reveals_no_config(tmp_path, keyed):
+def test_commitment_fits_register_data_and_reveals_no_config(tmp_path, keyed, monkeypatch):
+    # An operator's shell often exports the journal key: an unkeyed store must not pick it up.
+    monkeypatch.delenv("NETOPS_JOURNAL_KEY_FILE", raising=False)
+    monkeypatch.delenv("NETOPS_JOURNAL_ANCHOR_DIR", raising=False)
     store = keyed_store(tmp_path) if keyed else Store(tmp_path / "plain")
     store.append(change(1))
     head = store.append(change(2))
