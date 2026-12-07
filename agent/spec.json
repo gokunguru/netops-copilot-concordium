@@ -1,0 +1,13 @@
+{
+  "name": "NetOps Copilot",
+  "description": "AI agent that changes the configuration of a client's network under human control. A model proposes the change, deterministic checks (ACL audit, scope, collateral impact) decide whether it may go ahead, a human approves it, and the change is applied with a proven rollback. Every change is recorded in an HMAC-keyed, hash-chained journal. The agent signs with its own secp256k1 key, bound through CIS-8 to the verified Concordium account of the human operator who answers for it.",
+  "agent_uri": "https://raw.githubusercontent.com/gokunguru/netops-copilot-concordium/main/agent/agent-card.json",
+  "version": "1.0.0",
+  "skills": [
+    {"id": "acl-audit", "name": "ACL audit", "description": "Audits the ACLs of Cisco and Huawei devices against a policy and reports each violation with its line.", "tags": ["network", "security", "cisco", "huawei"]},
+    {"id": "acl-fix", "name": "ACL correction", "description": "Proposes an add-only ACL fix, re-audits it, checks the collateral impact and the scope, then applies it after human approval with a proven rollback.", "tags": ["network", "change-management"]},
+    {"id": "vlan-provisioning", "name": "VLAN provisioning", "description": "Provisions VLANs across vendors and generates the matching Ansible playbook.", "tags": ["network", "automation", "ansible"]}
+  ],
+  "provider": {"organization": "Kamil Mandi", "url": "https://github.com/gokunguru"},
+  "documentation_url": "https://github.com/gokunguru/netops-copilot-concordium"
+}

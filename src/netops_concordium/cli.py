@@ -4,11 +4,19 @@
   key show                 its Ethereum address and public key
   bind --account ACCOUNT   prove the key to CIS-8 and print the sign-ready registration
   whois [--public-key HEX] the Concordium account a key is bound to (default: this agent)
+  card --account ACCOUNT [--token-id N]
+                           build the Agent Card from agent/spec.json (with the token id once minted)
+  register --account ACCOUNT
+                           check the card is pushed, then print the sign-ready CIS-8004 registration
+  agent                    the registry record of this agent (found by its CIS-8 bound key)
+  pin --account ACCOUNT --token-id N
+                           check the new card is pushed, then print the sign-ready setAgentURI
   badge ID                 check a Verified by Concordium badge (token address or account)
   info                     registry contracts on the selected network
 """
 
 import argparse
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -21,6 +29,7 @@ from netops_concordium.identity import (
     PROOF_SCHEME,
     AgentKey,
     IdentityError,
+    compress,
     describe,
     key_file,
     recover_public_key,
@@ -49,6 +58,52 @@ def bind(key: AgentKey, account: str, registry: Registry) -> dict:
     return registry.cis8_register(account, key.external_key(), PROOF_SCHEME, signature)
 
 
+DEFAULT_SPEC = Path("agent/spec.json")
+DEFAULT_CARD = Path("agent/agent-card.json")
+
+
+def _write(payload: dict, out: Path | None, what: str, registry: Registry) -> None:
+    text = json.dumps(payload, indent=2)
+    if out:
+        out.write_text(text + "\n")
+        print(f"Sign-ready {what} written to {out} ({registry.network}). "
+              f"Submit it with: node scripts/submit.mjs {out}")
+    else:
+        print(text)
+
+
+def build_card(key: AgentKey, account: str, registry: Registry, spec_path: Path,
+               card_path: Path, token_id: int | None) -> str:
+    """Writes the Agent Card byte for byte as the registry built it; returns its SHA-256."""
+    spec = json.loads(spec_path.read_text())
+    out = registry.agent_card(spec, account, key.address, token_id)
+    data = out["agent_card_json"].encode()
+    digest = hashlib.sha256(data).hexdigest()
+    if digest != out["metadata_hash_hex"]:
+        raise RegistryError("the card hash the registry reports does not match its bytes")
+    card_path.parent.mkdir(parents=True, exist_ok=True)
+    card_path.write_bytes(data)
+    return digest
+
+
+def pushed_card(card_path: Path, registry: Registry) -> tuple[str, str]:
+    """(agent_uri, hash) once the card served at its URL is exactly the local one."""
+    data = card_path.read_bytes()
+    uri = json.loads(data)["url"]
+    local = hashlib.sha256(data).hexdigest()
+    served = registry.served_hash(uri)
+    if served != local:
+        raise RegistryError(f"{uri} does not serve {card_path} yet (hash {served[:12]}… vs "
+                            f"{local[:12]}…): commit and push the card, wait a minute, retry")
+    return uri, local
+
+
+def check_bound(key: AgentKey, account: str, registry: Registry) -> None:
+    owner = registry.owner_of_key(key.external_key())
+    if not owner or owner.get("owner") != account or owner.get("status") != "Active":
+        raise RegistryError(f"the agent key is not actively bound to {account}: run bind first")
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="netops-concordium", description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -63,6 +118,21 @@ def main(argv: list[str] | None = None) -> int:
     b.add_argument("--out", type=Path, help="write the sign-ready payload to this file")
     w = sub.add_parser("whois")
     w.add_argument("--public-key", help="uncompressed key (04...); default: this agent's key")
+    c = sub.add_parser("card")
+    c.add_argument("--account", required=True)
+    c.add_argument("--token-id", type=int, default=None)
+    c.add_argument("--spec", type=Path, default=DEFAULT_SPEC)
+    c.add_argument("--out", type=Path, default=DEFAULT_CARD)
+    r = sub.add_parser("register")
+    r.add_argument("--account", required=True)
+    r.add_argument("--card", type=Path, default=DEFAULT_CARD)
+    r.add_argument("--out", type=Path)
+    sub.add_parser("agent")
+    n = sub.add_parser("pin")
+    n.add_argument("--account", required=True)
+    n.add_argument("--token-id", type=int, required=True)
+    n.add_argument("--card", type=Path, default=DEFAULT_CARD)
+    n.add_argument("--out", type=Path)
     g = sub.add_parser("badge")
     g.add_argument("id", help="badge token address or Concordium account")
     sub.add_parser("info")
@@ -96,6 +166,33 @@ def main(argv: list[str] | None = None) -> int:
             _print(owner if owner is not None
                    else f"No active CIS-8 binding for this key on {registry.network}.")
             return 0 if owner is not None else 3
+        if args.cmd == "card":
+            digest = build_card(AgentKey.load(), args.account, registry, args.spec, args.out,
+                                args.token_id)
+            print(f"Agent Card written to {args.out} (sha256 {digest}). Commit and push it.")
+            return 0
+        if args.cmd == "register":
+            key = AgentKey.load()
+            check_bound(key, args.account, registry)
+            reference = registry.cis8_reference(key.compressed_public_key_hex)
+            if registry.agent_by_reference(reference) is not None:
+                raise RegistryError("this agent is already registered: see netops-concordium agent")
+            uri, digest = pushed_card(args.card, registry)
+            _write(registry.register(args.account, uri, digest, reference), args.out,
+                   "CIS-8004 registration", registry)
+            return 0
+        if args.cmd == "agent":
+            key = AgentKey.load()
+            found = registry.agent_by_reference(registry.cis8_reference(
+                compress(key.public_key_hex)))
+            _print(found if found is not None
+                   else f"This agent is not registered on {registry.network} yet.")
+            return 0 if found is not None else 3
+        if args.cmd == "pin":
+            uri, digest = pushed_card(args.card, registry)
+            _write(registry.set_agent_uri(args.account, args.token_id, uri, digest), args.out,
+                   "setAgentURI", registry)
+            return 0
         if args.cmd == "badge":
             _print(registry.check_badge(args.id))
             return 0

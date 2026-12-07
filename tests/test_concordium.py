@@ -1,5 +1,6 @@
 """Agent key, CIS-8 proof and registry client, against a fake Agent Registry MCP server."""
 
+import hashlib
 import json
 import os
 
@@ -13,6 +14,7 @@ from netops_concordium.identity import (
     AgentKey,
     IdentityError,
     challenge_bytes,
+    compress,
     recover_public_key,
     verify_challenge,
 )
@@ -30,8 +32,14 @@ class FakeRegistry:
         self.bytes_for = bytes_for
         self.error_tool = error_tool
         self.bindings = {}
+        self.agents = {}
+        self.served = None
 
     def handler(self, request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":  # the served Agent Card
+            if self.served is None:
+                return httpx.Response(404)
+            return httpx.Response(200, content=self.served)
         body = json.loads(request.content)
         name, args = body["params"]["name"], body["params"]["arguments"]
         self.calls.append((name, args))
@@ -47,11 +55,29 @@ class FakeRegistry:
             out = {"payload": "sign-ready", "sender": args["sender"], "proof": args["proof"]}
         elif name == "owner_of_key":
             owner = self.bindings.get(args["external_key"]["public_key_hex"])
-            out = {"account": owner, "active": True} if owner else None
+            out = {"owner": owner, "account": owner, "status": "Active"} if owner else None
+        elif name == "build_agent_card":
+            card = json.dumps({"name": args["name"], "url": args["agent_uri"],
+                               "owner": args["owner_account"], "token": args["token_id"],
+                               "ref": args["external_reference"]}, indent=2)
+            out = {"agent_card_json": card,
+                   "metadata_hash_hex": hashlib.sha256(card.encode()).hexdigest()}
+        elif name == "build_register":
+            key = args["external_reference"]["key"]["public_key_hex"]
+            self.agents[key] = {"token_id": 7, "owner": args["sender"]}
+            out = {"receive_name": "CIS-8004.register", "sender": args["sender"],
+                   "uri": args["agent_uri"], "hash": args["metadata_hash_hex"],
+                   "ref": args["external_reference"]}
+        elif name == "agent_by_external_reference":
+            out = self.agents.get(args["external_reference"]["key"]["public_key_hex"])
+        elif name == "build_set_agent_uri":
+            out = {"receive_name": "CIS-8004.setAgentURI", "token_id": args["token_id"],
+                   "hash": args["metadata_hash_hex"], "sender": args["sender"]}
         elif name == "check_badge":
             out = {"id": args["id"], "verified": True}
         else:
-            out = {"network": args["network"], "cis8004_contract": {"index": 12802}}
+            out = {"network": args["network"], "cis8004_contract": {"index": 12802},
+                   "cis8_contract": {"index": 12801, "subindex": 0}}
         return self._reply(body, json.dumps(out))
 
     @staticmethod
@@ -221,3 +247,91 @@ def test_cli_refusals_exit_2(keypath, fake, capsys):
     assert concordium.main(["key", "init"]) == 0
     assert concordium.main(["key", "init"]) == 2
     assert "already exists" in capsys.readouterr().err
+
+
+# --- compressed keys ------------------------------------------------------------------------
+
+def test_compress_matches_the_form_cis8_stores(keypath):
+    key = AgentKey.create(keypath)
+    assert compress(key.public_key_hex) == key.compressed_public_key_hex
+    assert compress("0x" + key.compressed_public_key_hex.upper()) == key.compressed_public_key_hex
+    # The binding returned on testnet for Kamil's agent key, from its uncompressed form
+    assert compress("0478c854512bc9048fca809d7b17d8e1d872a5b67e4fca3e003751b22fe2815c9f"
+                    "c04f21f1ee55501243dbe16bf015f438bb861f2bb3f987b5e0a34d79af8a2008") == (
+        "0278c854512bc9048fca809d7b17d8e1d872a5b67e4fca3e003751b22fe2815c9f")
+    with pytest.raises(IdentityError, match="not a secp256k1 public key"):
+        compress("04abcd")
+
+
+# --- Agent Card, registration, pin -----------------------------------------------------------
+
+SPEC = {"name": "NetOps Copilot", "description": "d", "version": "1.0.0", "skills": [],
+        "agent_uri": "https://example.org/agent-card.json"}
+
+
+def test_card_register_agent_pin(keypath, fake, tmp_path, capsys):
+    spec, card = tmp_path / "spec.json", tmp_path / "agent" / "card.json"
+    spec.write_text(json.dumps(SPEC))
+    assert concordium.main(["key", "init"]) == 0
+    key = AgentKey.load()
+    capsys.readouterr()
+
+    # The card is written byte for byte, with the hash the registry reported
+    assert concordium.main(["card", "--account", ACCOUNT, "--spec", str(spec),
+                            "--out", str(card)]) == 0
+    assert hashlib.sha256(card.read_bytes()).hexdigest() in capsys.readouterr().out
+    assert json.loads(card.read_bytes())["ref"]["identifier"] == key.address
+
+    # Registration refused until the key is bound, then until the card is served
+    assert concordium.main(["register", "--account", ACCOUNT, "--card", str(card)]) == 2
+    assert "not actively bound" in capsys.readouterr().err
+    assert concordium.main(["bind", "--account", ACCOUNT]) == 0
+    assert concordium.main(["register", "--account", ACCOUNT, "--card", str(card)]) == 2
+    assert "cannot fetch" in capsys.readouterr().err
+    fake.served = b"an older card"
+    assert concordium.main(["register", "--account", ACCOUNT, "--card", str(card)]) == 2
+    assert "does not serve" in capsys.readouterr().err
+
+    fake.served = card.read_bytes()
+    assert concordium.main(["agent"]) == 3
+    out = tmp_path / "register.json"
+    assert concordium.main(["register", "--account", ACCOUNT, "--card", str(card),
+                            "--out", str(out)]) == 0
+    payload = json.loads(out.read_text())
+    assert payload["hash"] == hashlib.sha256(card.read_bytes()).hexdigest()
+    assert payload["ref"]["key"] == {"namespace": "eip155:1", "key_type": "secp256k1-compressed",
+                                     "public_key_hex": key.compressed_public_key_hex}
+    assert payload["ref"]["contract_address"] == {"index": 12801, "subindex": 0}
+    capsys.readouterr()
+
+    # Found by its bound key; a second registration is refused
+    assert concordium.main(["agent"]) == 0
+    assert json.loads(capsys.readouterr().out)["token_id"] == 7
+    assert concordium.main(["register", "--account", ACCOUNT, "--card", str(card)]) == 2
+    assert "already registered" in capsys.readouterr().err
+
+    # The card rebuilt with the token id must be pushed before it is pinned
+    assert concordium.main(["card", "--account", ACCOUNT, "--token-id", "7", "--spec", str(spec),
+                            "--out", str(card)]) == 0
+    assert json.loads(card.read_bytes())["token"] == 7
+    assert concordium.main(["pin", "--account", ACCOUNT, "--token-id", "7",
+                            "--card", str(card)]) == 2
+    fake.served = card.read_bytes()
+    capsys.readouterr()
+    assert concordium.main(["pin", "--account", ACCOUNT, "--token-id", "7",
+                            "--card", str(card)]) == 0
+    pinned = json.loads(capsys.readouterr().out)
+    assert pinned["token_id"] == 7
+    assert pinned["hash"] == hashlib.sha256(card.read_bytes()).hexdigest()
+
+
+def test_card_refuses_a_hash_that_does_not_match_its_bytes(keypath, monkeypatch, tmp_path):
+    key = AgentKey.create(keypath)
+    server = FakeRegistry()
+    registry = server.registry()
+    monkeypatch.setattr(registry, "agent_card",
+                        lambda *a, **k: {"agent_card_json": "{}", "metadata_hash_hex": "00" * 32})
+    spec = tmp_path / "spec.json"
+    spec.write_text(json.dumps(SPEC))
+    with pytest.raises(RegistryError, match="does not match"):
+        concordium.build_card(key, ACCOUNT, registry, spec, tmp_path / "c.json", None)

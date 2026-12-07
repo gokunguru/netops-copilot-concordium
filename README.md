@@ -20,8 +20,9 @@ change goes into an HMAC-keyed, hash-chained journal. This repository makes that
 | Step | State |
 |---|---|
 | Agent key + CIS-8 proof + registry client | done |
-| CIS-8 binding and CIS-8004 registration on testnet | next |
-| Agent Card + badge, client-side check over MCP | to do |
+| CIS-8 binding of the agent key on testnet ([tx](https://testnet.ccdscan.io/?dcount=1&dentity=transaction&dhash=a59ffd98386582fba0811700c4784c857ac7d6a42adfb93acd53fd7442e533b6)) | done |
+| CIS-8004 registration with Agent Card and badge | in progress |
+| Client-side check over MCP (badge + signed challenge) | to do |
 | Journal head anchored on testnet | to do |
 | Key rotation (`key rotate`: revoke the old CIS-8 binding with `build_cis8_revoke`, bind a new key, update the Agent Card) | planned |
 
@@ -48,6 +49,25 @@ node scripts/submit.mjs cis8.json             # submits, waits for finalization,
 
 `NETOPS_CONCORDIUM_NETWORK` selects `testnet` (default), `devnet` or `mainnet`. The hosted MCP
 server defaults to mainnet, so every call here names the network explicitly.
+
+## Registering the agent (CIS-8004)
+
+The Agent Card is generated from `agent/spec.json` and served from this repository at the
+`agent_uri` it names. The registry pins the SHA-256 of the served bytes, so every command that
+pins a hash first checks that the URL serves exactly the local card.
+
+```bash
+netops-concordium card --account <account>                  # writes agent/agent-card.json
+git add agent && git commit -m "Agent Card" && git push      # the card must be served before it is pinned
+netops-concordium register --account <account> --out register.json
+node scripts/submit.mjs register.json                        # mints the agent NFT
+netops-concordium agent                                      # its record, found by the bound key: note token_id
+netops-concordium card --account <account> --token-id <id>  # the card with its badge address
+git commit -am "Agent Card with token id" && git push
+netops-concordium pin --account <account> --token-id <id> --out pin.json
+node scripts/submit.mjs pin.json
+netops-concordium badge <account>                            # the Verified by Concordium verdict
+```
 
 ## License
 

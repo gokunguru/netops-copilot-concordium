@@ -1,0 +1,89 @@
+{
+  "name": "NetOps Copilot",
+  "description": "AI agent that changes the configuration of a client's network under human control. A model proposes the change, deterministic checks (ACL audit, scope, collateral impact) decide whether it may go ahead, a human approves it, and the change is applied with a proven rollback. Every change is recorded in an HMAC-keyed, hash-chained journal. The agent signs with its own secp256k1 key, bound through CIS-8 to the verified Concordium account of the human operator who answers for it.",
+  "url": "https://raw.githubusercontent.com/gokunguru/netops-copilot-concordium/main/agent/agent-card.json",
+  "version": "1.0.0",
+  "defaultInputModes": [
+    "text/markdown",
+    "application/json"
+  ],
+  "defaultOutputModes": [
+    "text/markdown",
+    "application/json"
+  ],
+  "authentication": {
+    "schemes": []
+  },
+  "skills": [
+    {
+      "id": "acl-audit",
+      "name": "ACL audit",
+      "description": "Audits the ACLs of Cisco and Huawei devices against a policy and reports each violation with its line.",
+      "tags": [
+        "network",
+        "security",
+        "cisco",
+        "huawei"
+      ]
+    },
+    {
+      "id": "acl-fix",
+      "name": "ACL correction",
+      "description": "Proposes an add-only ACL fix, re-audits it, checks the collateral impact and the scope, then applies it after human approval with a proven rollback.",
+      "tags": [
+        "network",
+        "change-management"
+      ]
+    },
+    {
+      "id": "vlan-provisioning",
+      "name": "VLAN provisioning",
+      "description": "Provisions VLANs across vendors and generates the matching Ansible playbook.",
+      "tags": [
+        "network",
+        "automation",
+        "ansible"
+      ]
+    }
+  ],
+  "capabilities": {
+    "streaming": false,
+    "pushNotifications": false,
+    "extensions": [
+      {
+        "uri": "https://docs.concordium.com/a2a-extensions/concordium-badge/v1",
+        "description": "Verified by Concordium badge — on-chain agent identity in a CIS-8004 registry",
+        "required": false,
+        "params": {
+          "tokenAddress": null,
+          "owner": {
+            "account": "ccd:4221332d34e1694168c2a0c0b3fd0f27:39mXb6yXvWkhm39ZnoAnzt3VEEdpezuPkyQxMhkUuarDUJNjd1"
+          },
+          "agentWallet": "ccd:4221332d34e1694168c2a0c0b3fd0f27:39mXb6yXvWkhm39ZnoAnzt3VEEdpezuPkyQxMhkUuarDUJNjd1",
+          "contracts": {
+            "cis8004": "ccd:4221332d34e1694168c2a0c0b3fd0f27:12802.0",
+            "cis8": "ccd:4221332d34e1694168c2a0c0b3fd0f27:12801.0"
+          },
+          "externalReference": {
+            "kind": "Cis8",
+            "namespace": "eip155:1",
+            "identifier": "0xe8D4A3728e5b804306fe93f5696d0a19c54F8D57",
+            "contractAddress": "ccd:4221332d34e1694168c2a0c0b3fd0f27:12801.0"
+          },
+          "verify": "Resolve tokenAddress via CIS-8004 agent_of; confirm owner + status=Active + card SHA-256 == metadata_hash.",
+          "verification": {
+            "service": "Concordium Agent Registry",
+            "verifyUrl": "https://agent-registry-mcp.concordium.com/v1/badge-check/39mXb6yXvWkhm39ZnoAnzt3VEEdpezuPkyQxMhkUuarDUJNjd1",
+            "mcp": "https://agent-registry-mcp.concordium.com/mcp",
+            "docs": "https://docs.concordium.com/en/mainnet/technical-reference/agent-registry/concordium-badge.html"
+          }
+        }
+      }
+    ]
+  },
+  "provider": {
+    "organization": "Kamil Mandi",
+    "url": "https://github.com/gokunguru"
+  },
+  "documentationUrl": "https://github.com/gokunguru/netops-copilot-concordium"
+}

@@ -97,6 +97,11 @@ class AgentKey:
         """Uncompressed SEC1 form (04 || x || y), as CIS-8 expects it, without 0x."""
         return "04" + self._public.to_bytes().hex()
 
+    @property
+    def compressed_public_key_hex(self) -> str:
+        """Compressed SEC1 form (02/03 || x): how CIS-8 stores the key once it is bound."""
+        return self._public.to_compressed_bytes().hex()
+
     def external_key(self) -> dict:
         return {"namespace": NAMESPACE, "key_type": KEY_TYPE,
                 "public_key_hex": self.public_key_hex}
@@ -140,6 +145,20 @@ def verify_challenge(nonce: str, signature_hex: str, public_key_hex: str) -> boo
         return recover_public_key(challenge_bytes(nonce), signature_hex) == public_key_hex.lower()
     except IdentityError:
         return False
+
+
+def compress(public_key_hex: str) -> str:
+    """The compressed form of a secp256k1 public key given compressed or uncompressed.
+
+    CIS-8 accepts the uncompressed key but stores and returns the compressed one, so keys are
+    compared in this form."""
+    raw = public_key_hex.lower().removeprefix("0x")
+    if len(raw) == 66 and raw[:2] in ("02", "03"):
+        return raw
+    if len(raw) != 130 or not raw.startswith("04"):
+        raise IdentityError("not a secp256k1 public key (expected 02/03 + 32 bytes or 04 + 64 bytes)")
+    x, y = raw[2:66], int(raw[66:], 16)
+    return ("02" if y % 2 == 0 else "03") + x
 
 
 def describe(key: AgentKey) -> str:

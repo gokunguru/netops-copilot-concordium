@@ -8,6 +8,8 @@ coverage.xml
 # sign-ready payloads: not secret, not code
 *.payload.json
 cis8.json
+register.json
+pin.json
 # never commit an agent key
 *.key
 .env

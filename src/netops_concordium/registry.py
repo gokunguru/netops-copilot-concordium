@@ -5,6 +5,7 @@ operator's Concordium wallet signs and submits. The server defaults to mainnet, 
 here names the network explicitly (testnet unless NETOPS_CONCORDIUM_NETWORK says otherwise).
 """
 
+import hashlib
 import json
 import os
 
@@ -78,3 +79,40 @@ class Registry:
 
     def contract_info(self) -> dict:
         return self.call("contract_info")
+
+    # CIS-8004: the agent itself
+    def cis8_reference(self, compressed_key_hex: str) -> dict:
+        """The external reference that ties an agent to its CIS-8 bound key."""
+        cis8 = self.contract_info()["cis8_contract"]
+        return {"kind": "Cis8",
+                "contract_address": {"index": cis8["index"], "subindex": cis8["subindex"]},
+                "key": {"namespace": "eip155:1", "key_type": "secp256k1-compressed",
+                        "public_key_hex": compressed_key_hex}}
+
+    def agent_card(self, spec: dict, owner: str, identifier: str,
+                   token_id: int | None = None) -> dict:
+        args = {k: spec[k] for k in ("name", "description", "agent_uri", "version", "skills",
+                                     "provider", "documentation_url") if k in spec}
+        return self.call("build_agent_card", owner_account=owner, token_id=token_id,
+                         external_reference={"kind": "Cis8", "namespace": "eip155:1",
+                                             "identifier": identifier}, **args)
+
+    def register(self, owner: str, agent_uri: str, card_hash: str, reference: dict) -> dict:
+        return self.call("build_register", sender=owner, agent_uri=agent_uri,
+                         metadata_hash_hex=card_hash, external_reference=reference)
+
+    def agent_by_reference(self, reference: dict) -> dict | None:
+        return self.call("agent_by_external_reference", external_reference=reference)
+
+    def set_agent_uri(self, owner: str, token_id: int, agent_uri: str, card_hash: str) -> dict:
+        return self.call("build_set_agent_uri", sender=owner, token_id=token_id,
+                         agent_uri=agent_uri, metadata_hash_hex=card_hash)
+
+    def served_hash(self, url: str) -> str:
+        """SHA-256 of the bytes actually served at url: what the registry and clients check."""
+        try:
+            resp = self.client.get(url, headers={"cache-control": "no-cache"})
+            resp.raise_for_status()
+        except httpx.HTTPError as exc:
+            raise RegistryError(f"cannot fetch {url} ({exc})") from exc
+        return hashlib.sha256(resp.content).hexdigest()
