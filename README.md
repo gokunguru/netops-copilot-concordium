@@ -24,7 +24,7 @@ change goes into an HMAC-keyed, hash-chained journal. This repository makes that
 | CIS-8004 registration (token 1921), Agent Card and badge, [verdict: valid](https://agent-registry-mcp.concordium.com/v1/check-badge/JyP9WKd3svhjFakV8S1pG) | done |
 | Client-side check over MCP (badge + key binding + signed challenge) | done |
 | Journal head anchored on testnet, audit against the chain | done |
-| Key rotation (`key rotate`: revoke the old CIS-8 binding with `build_cis8_revoke`, bind a new key, update the Agent Card) | planned |
+| Key rotation: old key out of trust first, new key bound, agent repointed | done |
 
 ## Quick start
 
@@ -110,6 +110,23 @@ journal only grows; it fails, naming why, if the anchored entry was rewritten, t
 truncated or no longer verifies, the commitment is for another journal, or it was not written
 by the agent's owner. A test shows the case only the chain catches: the key holder starts the
 journal over with a different past that verifies locally.
+
+## Replacing a leaked key
+
+If the agent key leaks, whoever holds it can speak as the agent, and the operator still answers
+for it. Rotation therefore takes the old key out of trust first:
+
+```bash
+netops-concordium key rotate --account <owner account> --token-id <id>   # new key + 3 payloads
+node scripts/submit.mjs rotation/1-revoke.json      # old key revoked: verify now refuses the agent
+node scripts/submit.mjs rotation/2-bind.json        # new key bound to the same verified account
+node scripts/submit.mjs rotation/3-reference.json   # the agent points at the new key
+netops-concordium key promote                       # new key in use, old one kept for audit
+netops-concordium card --account <owner account> --token-id <id>        # then push, pin, submit
+```
+
+Between the first and the third transaction, `verify` refuses the agent: an agent that is briefly
+unavailable is better than an impostor accepted. The revoked binding stays on chain for audit.
 
 ## License
 

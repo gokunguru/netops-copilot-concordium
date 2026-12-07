@@ -2,6 +2,9 @@
 
   key init                 create the agent key (once)
   key show                 its Ethereum address and public key
+  key rotate --account ACCOUNT --token-id N
+                           new key + the 3 sign-ready payloads: revoke old, bind new, point agent
+  key promote              after the 3 transactions: the new key becomes the agent key
   bind --account ACCOUNT   prove the key to CIS-8 and print the sign-ready registration
   whois [--public-key HEX] the Concordium account a key is bound to (default: this agent)
   card --account ACCOUNT [--token-id N]
@@ -122,6 +125,11 @@ def main(argv: list[str] | None = None) -> int:
     k = sub.add_parser("key").add_subparsers(dest="action", required=True)
     k.add_parser("init")
     k.add_parser("show")
+    kr = k.add_parser("rotate")
+    kr.add_argument("--account", required=True)
+    kr.add_argument("--token-id", type=int, required=True)
+    kr.add_argument("--out-dir", type=Path, default=Path("rotation"))
+    k.add_parser("promote")
     b = sub.add_parser("bind")
     b.add_argument("--account", required=True, help="your verified Concordium account")
     b.add_argument("--out", type=Path, help="write the sign-ready payload to this file")
@@ -162,6 +170,25 @@ def main(argv: list[str] | None = None) -> int:
     args = p.parse_args(argv)
 
     try:
+        if args.cmd == "key" and args.action == "rotate":
+            from netops_concordium.rotate import prepare
+            registry = Registry(args.network)
+            done = prepare(args.account, args.token_id, registry, bind, args.out_dir)
+            print(f"New agent key {done['new']} at {done['new_key_file']} (mode 600); "
+                  f"the current key {done['old']} stays in use until promote.\n"
+                  "Submit in this order, then promote:")
+            for f in done["files"]:
+                print(f"  node scripts/submit.mjs {f}")
+            print("  netops-concordium key promote\n"
+                  f"  netops-concordium card --account {args.account} --token-id {args.token_id}"
+                  "  # then commit, push, pin and submit the pin")
+            return 0
+        if args.cmd == "key" and args.action == "promote":
+            from netops_concordium.rotate import promote
+            current, retired = promote()
+            print(f"{current} is now the new key; the old one is kept at {retired} for audit.")
+            _print(describe(AgentKey.load()))
+            return 0
         if args.cmd == "key":
             if args.action == "init":
                 key = AgentKey.create(key_file(), changes.Store().root)

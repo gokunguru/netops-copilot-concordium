@@ -12,6 +12,7 @@ register.json
 pin.json
 anchor.json
 read.json
+rotation/
 # never commit an agent key
 *.key
 .env
