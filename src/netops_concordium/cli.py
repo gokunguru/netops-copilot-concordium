@@ -18,9 +18,13 @@
   verify BADGE --agent URL client side: check badge, key binding and a live challenge, then
                            grant or refuse access (exit 0 granted, 4 refused)
   anchor --account ACCOUNT --badge BADGE
-                           print the sign-ready RegisterData that writes the journal head on chain
+                           the agent signs the journal head; print the sign-ready RegisterData
+                           that writes it on chain from the owner's account
   audit FILE|-             check the journal today against an anchor read from chain
                            (node scripts/read-anchor.mjs TX | netops-concordium audit -)
+  incident FILE|- --badge BADGE [--revocation FILE]
+                           after an incident: who answers for the agent, who approved the change
+                           (exit 0 attributed, 5 not)
   badge ID                 check a Verified by Concordium badge (token address or account)
   info                     registry contracts on the selected network
 """
@@ -164,6 +168,12 @@ def main(argv: list[str] | None = None) -> int:
     u = sub.add_parser("audit")
     u.add_argument("anchor", help="JSON from scripts/read-anchor.mjs, or - for stdin")
     u.add_argument("--badge", help="also check the anchor was written by this agent's owner")
+    i = sub.add_parser("incident")
+    i.add_argument("anchor", help="JSON from scripts/read-anchor.mjs, or - for stdin")
+    i.add_argument("--badge", required=True, help="the agent's badge (CIS-2 token address)")
+    i.add_argument("--revocation", type=Path,
+                   help="JSON from scripts/read-revocation.mjs, if the signing key was revoked")
+    i.add_argument("--json", action="store_true")
     g = sub.add_parser("badge")
     g.add_argument("id", help="badge token address or Concordium account")
     sub.add_parser("info")
@@ -204,8 +214,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.cmd == "anchor":
             from netops_concordium.anchor import payload
             network = args.network or Registry().network
-            p = payload(changes.Store(), args.badge, args.account, network)
-            print(f"Journal entry {p['commitment']['seq']}, head {p['commitment']['head'][:16]}…")
+            p = payload(changes.Store(), args.badge, args.account, network, AgentKey.load())
+            print(f"Journal entry {p['commitment']['seq']}, head {p['commitment']['head'][:16]}…, "
+                  f"signed by the agent key {p['signer'][:12]}…")
             _write(p, args.out, "RegisterData", Registry(network))
             return 0
         registry = Registry(args.network)
@@ -222,6 +233,14 @@ def main(argv: list[str] | None = None) -> int:
                 result["anchored_at"] = read["time"]
             _print(result)
             return 0 if result["ok"] else 5
+        if args.cmd == "incident":
+            from netops_concordium.incident import investigate, render
+            text = sys.stdin.read() if args.anchor == "-" else Path(args.anchor).read_text()
+            revocation = json.loads(args.revocation.read_text()) if args.revocation else None
+            report = investigate(registry, changes.Store(), json.loads(text), args.badge,
+                                 revocation)
+            print(json.dumps(report.as_dict(), indent=2) if args.json else render(report))
+            return 0 if report.answers else 5
         if args.cmd == "verify":
             from netops_concordium.verify import ask_agent, render, to_json, verify_agent
             verdict = verify_agent(registry, args.badge, lambda c: ask_agent(args.agent, c))

@@ -25,6 +25,8 @@ change goes into an HMAC-keyed, hash-chained journal. This repository makes that
 | Client-side check over MCP (badge + key binding + signed challenge) | done |
 | Journal head anchored on testnet, audit against the chain | done |
 | Key rotation: old key out of trust first, new key bound, agent repointed | done |
+| Journal head signed by the agent key (anchor v2) | done |
+| Incident review: owner, operator, key revoked before or after the action | done |
 
 ## Quick start
 
@@ -105,11 +107,44 @@ node scripts/read-anchor.mjs <tx hash> | netops-concordium audit - --badge <badg
 ```
 
 What goes on chain is a commitment of at most 256 bytes, not the journal: the badge, the store,
-the entry number and its head. No configuration, no device name. `audit` passes while the
+the entry number and its head, **signed by the agent key**. No configuration, no device name.
+The owner's account sends it and the agent signs it, so the anchor proves both who wrote the
+record and that the agent produced it. The first anchor, v1, predates the signature; it still
+audits, and proves only the first. `audit` passes while the
 journal only grows; it fails, naming why, if the anchored entry was rewritten, the journal was
 truncated or no longer verifies, the commitment is for another journal, or it was not written
 by the agent's owner. A test shows the case only the chain catches: the key holder starts the
 journal over with a different past that verifies locally.
+
+## After an incident: who answers for the agent?
+
+An agent cannot answer for its acts. `incident` walks the chain of responsibility from a
+journal entry to the account that answers for it, and says at each link what proves it:
+
+```bash
+node scripts/read-anchor.mjs <tx hash> | netops-concordium incident - --badge <badge>
+```
+
+```
+Incident review: journal entry 1, anchored 2026-12-09T…
+  [ok] agent: badge JyP9WKd3svhjFakV8S1pG, token 1921, owner 39mXb6…
+  [ok] journal and anchor: entry 1 matches the anchor; 0 entries since
+  [ok] anchored by the owner: sender 39mXb6…
+  [ok] signed by the agent: key 03…
+  [ok] key binding (CIS-8): bound to 39mXb6…
+Change approved by: kams (apply 7c7c80b1a9, 2026-12-07T…)
+ANSWERS FOR THE AGENT: 39mXb6…
+```
+
+- **Owner and operator are two roles.** The owner (a company) answers for the agent; the
+  operator (one of its engineers) approved the change. The report gives both.
+- **A leaked key is not the owner's act.** If the signing key is no longer bound, give its
+  revocation (`node scripts/read-revocation.mjs <tx> > revocation.json`, then
+  `--revocation revocation.json`). Signed before the revocation: the owner answers. Signed
+  after it: nobody is attributed, the owner had already disowned the key.
+- **Accountable, not exposed.** The owner is a verified Concordium account. The holder's
+  identity is not on chain; it can be disclosed only to an authority, under a legal procedure,
+  through the identity provider and the anonymity revokers.
 
 ## Replacing a leaked key
 
